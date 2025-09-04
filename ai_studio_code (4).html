@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Lojoret — Gemini Forex Signal Meter (Scalper)</title>
+  
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
+
+  <script src="https://s3.tradingview.com/tv.js"></script>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#0ea5e9; --muted:#94a3b8;
+      --good:#10b981; --bad:#ef4444; --neutral:#64748b;
+      --gauge-size:160px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:var(--bg);color:#e6eef8;padding:18px}
+    .wrap{max-width:1100px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+    h1{margin:0;color:var(--accent);font-size:20px}
+    .muted{color:var(--muted);font-size:13px}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 8px 30px rgba(2,6,23,0.6);margin-bottom:12px; animation: fadeIn 0.5s ease-out forwards;}
+    .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    select,input,button{padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:#071024;color:inherit}
+    button.primary{background:var(--accent);color:#022;border:none;cursor:pointer}
+    button:disabled{opacity:0.5;cursor:not-allowed}
+    .row{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+    .col{flex:1;min-width:260px}
+    #tvChart{height:420px;border-radius:8px;overflow:hidden}
+    .analysis-title{display:flex;justify-content:space-between;align-items:center}
+    .signal-pill{display:inline-flex;gap:8px;align-items:center;padding:8px 12px;border-radius:999px;background:rgba(255,255,255,0.02);font-weight:700; transition: transform 0.3s ease;}
+    .signal-pill.popped { transform: scale(1.1); }
+    .signal-buy{color:var(--good)} .signal-sell{color:var(--bad)} .signal-neutral{color:var(--neutral)}
+    .gauge{width:var(--gauge-size);height:var(--gauge-size);display:flex;align-items:center;justify-content:center;position:relative}
+    .gauge svg{transform:rotate(-90deg)}
+    .gauge .center{position:absolute;display:flex;flex-direction:column;align-items:center}
+    .gauge .value{font-weight:900;font-size:28px}
+
+    /* Auth Styles */
+    #authContainer, #appContainer { display: none; }
+    .auth-form { max-width: 320px; margin: 50px auto; padding: 20px; }
+    .auth-form h2 { text-align: center; color: var(--accent); }
+    .auth-form input { width: 100%; margin-bottom: 12px; }
+    .auth-form button { width: 100%; }
+    .auth-toggle { text-align: center; margin-top: 15px; font-size: 13px; cursor: pointer; color: var(--muted); }
+    #logoutBtn { background: var(--bad); color: white; cursor: pointer; display: none; }
+
+    /* Animation & Loading */
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .loader {
+      display: none; border: 4px solid rgba(255, 255, 255, 0.1); border-left-color: var(--accent);
+      border-radius: 50%; width: 36px; height: 36px; animation: spin 1s linear infinite; margin: 40px auto;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width:900px){ .row{flex-direction:column} #tvChart{height:300px} }
+  </style>
+</head>
+<body>
+
+  <!-- Authentication Section -->
+  <div id="authContainer">
+    <div class="card auth-form" id="loginForm">
+      <h2>Login</h2>
+      <input type="email" id="loginEmail" placeholder="Email" required><input type="password" id="loginPassword" placeholder="Password" required>
+      <button id="loginBtn" class="primary">Login</button>
+      <p id="loginError" class="muted" style="color:var(--bad); text-align:center; min-height:18px;"></p>
+      <p class="auth-toggle" id="showRegister">Don't have an account? Register</p>
+    </div>
+    <div class="card auth-form" id="registerForm" style="display:none;">
+      <h2>Register</h2>
+      <input type="email" id="registerEmail" placeholder="Email" required><input type="password" id="registerPassword" placeholder="Password" required>
+      <button id="registerBtn" class="primary">Register</button>
+      <p id="registerError" class="muted" style="color:var(--bad); text-align:center; min-height:18px;"></p>
+      <p class="auth-toggle" id="showLogin">Already have an account? Login</p>
+    </div>
+  </div>
+
+  <!-- Main App Section -->
+  <div class="wrap" id="appContainer">
+    <header>
+      <h1>Lojoret — Gemini Forex Signal Meter (Scalper)</h1>
+      <div class="muted">AI-powered signals for Binary Traders</div>
+      <button id="logoutBtn">Logout</button>
+    </header>
+    <div class="card">
+      <div class="controls">
+        <label class="muted">Pair</label>
+        <select id="pairSelect">
+          <option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>USD/CAD</option>
+          <option>AUD/USD</option><option>NZD/USD</option><option>USD/CHF</option><option>EUR/JPY</option>
+          <option>GBP/JPY</option><option>EUR/GBP</option><option>AUD/JPY</option><option>GOLD</option>
+          <option>SILVER</option><option>OIL</option><option>BTC/USD</option><option>ETH/USD</option><option>SOL/USD</option>
+        </select>
+        <label class="muted">Timeframe</label>
+        <select id="tfSelect">
+          <option value="1">M1</option><option value="5" selected>M5</option><option value="15">M15</option>
+          <option value="60">H1</option><option value="240">H4</option>
+        </select>
+        <button id="getSignalBtn" class="primary">Get Gemini Signal</button>
+        <div style="margin-left:auto;text-align:right"><div class="muted">Chart is the source of truth</div></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col card">
+        <div class="analysis-title">
+          <div class="muted">Gemini Signal</div>
+          <div id="signalPill" class="signal-pill signal-neutral"><span id="signalText">NO TRADE</span></div>
+        </div>
+        <div id="analysisBox" style="min-height:140px;white-space:pre-wrap;padding:10px;border-radius:8px;background:linear-gradient(180deg,#041127,#061426);margin-top:8px">
+          <div class="loader"></div>
+          <div id="analysisContent">Click <strong>Get Gemini Signal</strong> to fetch analysis.</div>
+        </div>
+        <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;gap:14px;align-items:center">
+            <div class="gauge" id="gaugeWrap">
+              <svg width="160" height="160" viewBox="0 0 160 160">
+                <defs><linearGradient id="gradColor" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#ef4444"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#10b981"/></linearGradient></defs>
+                <circle cx="80" cy="80" r="68" stroke="rgba(255,255,255,0.06)" stroke-width="12" fill="none"></circle>
+                <circle id="gaugeArc" cx="80" cy="80" r="68" stroke="url(#gradColor)" stroke-width="12" stroke-linecap="round" fill="none" stroke-dasharray="427" stroke-dashoffset="427"></circle>
+              </svg>
+              <div class="center">
+                <div class="value" id="strengthNum">10</div>
+                <div class="muted" style="font-size:12px">Confidence</div>
+              </div>
+            </div>
+            <div style="width:240px;text-align:left">
+              <div class="muted">Recommended expiry</div>
+              <div style="font-weight:900;margin-top:4px" id="expiryText">—</div>
+              <div class="muted" style="margin-top:6px;font-size:13px">Gemini will provide reasoning</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col card">
+        <div class="muted" style="margin-bottom:8px">Chart</div><div id="tvChart"></div>
+        <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+          <label class="muted">Settings: Gemini API Key</label>
+          <input id="geminiKey" placeholder="Paste your Gemini API key" style="min-width:280px" />
+          <button id="saveGeminiKey">Save</button>
+        </div>
+        <div style="margin-top:14px;">
+            <div class="muted" style="margin-bottom:8px;">Chart Analyzer (Upload Image)</div>
+            <input type="file" id="chartUpload" accept="image/*" /><button id="analyzeChartBtn" class="primary" style="margin-top:8px;">Analyze Chart Image</button>
+            <div id="chartAnalysisResult" style="min-height:80px;white-space:pre-wrap;padding:10px;border-radius:8px;background:linear-gradient(180deg,#041127,#061426);margin-top:8px;font-size:13px;">
+                <div class="loader"></div><div id="chartAnalysisContent">Upload a chart image to get an AI analysis.</div>
+            </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// --- SECURITY WARNING: Replace these with your actual Firebase project keys. ---
+// --- It is highly recommended to use Environment Variables on Netlify instead of hardcoding them here. ---
+const firebaseConfig = {
+  apiKey: "AIzaSyDb5dHis7rY2SfqvgduRPPvHn3WtyTPz4E",
+  authDomain: "lojoretanology.firebaseapp.com",
+  projectId: "lojoretanology",
+  storageBucket: "lojoretanology.firebasestorage.app",
+  messagingSenderId: "475768502871",
+  appId: "1:475768502871:web:1fdf4145dd0cf7184d4112",
+  measurementId: "G-TMEFTV3XZY"
+};
+
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+
+(function(){
+  // Group all DOM element selections together for clarity
+  const DOMElements = {
+    pairSelect: document.getElementById('pairSelect'), tfSelect: document.getElementById('tfSelect'), getSignalBtn: document.getElementById('getSignalBtn'),
+    analysisContent: document.getElementById('analysisContent'), signalText: document.getElementById('signalText'), signalPill: document.getElementById('signalPill'),
+    strengthNum: document.getElementById('strengthNum'), gaugeArc: document.getElementById('gaugeArc'), expiryText: document.getElementById('expiryText'),
+    geminiKeyInput: document.getElementById('geminiKey'), saveGeminiKeyBtn: document.getElementById('saveGeminiKey'), chartUpload: document.getElementById('chartUpload'),
+    analyzeChartBtn: document.getElementById('analyzeChartBtn'), chartAnalysisContent: document.getElementById('chartAnalysisContent'),
+    authContainer: document.getElementById('authContainer'), appContainer: document.getElementById('appContainer'), loginForm: document.getElementById('loginForm'),
+    registerForm: document.getElementById('registerForm'), showRegister: document.getElementById('showRegister'), showLogin: document.getElementById('showLogin'),
+    loginBtn: document.getElementById('loginBtn'), registerBtn: document.getElementById('registerBtn'), logoutBtn: document.getElementById('logoutBtn'),
+    loginEmail: document.getElementById('loginEmail'), loginPassword: document.getElementById('loginPassword'), registerEmail: document.getElementById('registerEmail'),
+    registerPassword: document.getElementById('registerPassword'), loginError: document.getElementById('loginError'), registerError: document.getElementById('registerError')
+  };
+
+  // --- Authentication Logic ---
+  auth.onAuthStateChanged(user => {
+    DOMElements.authContainer.style.display = user ? 'none' : 'block';
+    DOMElements.appContainer.style.display = user ? 'block' : 'none';
+    DOMElements.logoutBtn.style.display = user ? 'inline-block' : 'none';
+    if (user) { initApp(); }
+  });
+  DOMElements.showRegister.addEventListener('click', () => { DOMElements.loginForm.style.display = 'none'; DOMElements.registerForm.style.display = 'block'; });
+  DOMElements.showLogin.addEventListener('click', () => { DOMElements.registerForm.style.display = 'none'; DOMElements.loginForm.style.display = 'block'; });
+  DOMElements.loginBtn.addEventListener('click', () => { DOMElements.loginError.textContent = ''; auth.signInWithEmailAndPassword(DOMElements.loginEmail.value, DOMElements.loginPassword.value).catch(e => { DOMElements.loginError.textContent = e.message; }); });
+  DOMElements.registerBtn.addEventListener('click', () => { DOMElements.registerError.textContent = ''; auth.createUserWithEmailAndPassword(DOMElements.registerEmail.value, DOMElements.registerPassword.value).catch(e => { DOMElements.registerError.textContent = e.message; }); });
+  DOMElements.logoutBtn.addEventListener('click', () => { auth.signOut(); });
+
+  // --- Main Application Logic ---
+  function initApp() {
+    let tvWidget = null;
+    
+    // --- TradingView Chart Functions ---
+    const tvSymbolMap = {
+        'BTC/USD': 'BINANCE:BTCUSDT', 'ETH/USD': 'BINANCE:ETHUSDT', 'SOL/USD': 'BINANCE:SOLUSDT',
+        'GOLD': 'OANDA:XAUUSD', 'SILVER': 'OANDA:XAGUSD', 'OIL': 'OANDA:WTICOUSD',
+    };
+    function tvSymbolFor(pair) { return tvSymbolMap[pair] || 'OANDA:' + pair.replace('/', ''); }
+    function initChart(pair, tf) {
+      document.getElementById('tvChart').innerHTML = '';
+      tvWidget = new TradingView.widget({ autosize: true, symbol: tvSymbolFor(pair), interval: String(tf), timezone: 'Etc/UTC', theme: 'dark', style: '1', locale: 'en', container_id: 'tvChart' });
+    }
+    initChart(DOMElements.pairSelect.value, Number(DOMElements.tfSelect.value));
+    DOMElements.pairSelect.addEventListener('change', () => initChart(DOMElements.pairSelect.value, Number(DOMElements.tfSelect.value)));
+    DOMElements.tfSelect.addEventListener('change', () => initChart(DOMElements.pairSelect.value, Number(DOMElements.tfSelect.value)));
+
+    // --- API Key Management ---
+    function getGeminiKey() { return localStorage.getItem('GEMINI_API_KEY') || ''; }
+    function setGeminiKey(k) { localStorage.setItem('GEMINI_API_KEY', k); }
+    DOMElements.geminiKeyInput.value = getGeminiKey();
+    DOMElements.saveGeminiKeyBtn.addEventListener('click', () => { setGeminiKey(DOMElements.geminiKeyInput.value.trim()); alert('Gemini API key saved locally.'); });
+
+    // --- Helper Function to Parse JSON from API Response ---
+    function parseJsonFromText(text) {
+      try { return JSON.parse(text); } catch (e) { /* ignore */ }
+      const match = text.match(/```json\n([\s\S]*?)\n```/);
+      if (match && match[1]) {
+        try { return JSON.parse(match[1]); } catch (e) { /* ignore */ }
+      }
+      return null;
+    }
+
+    // --- Gemini API Call for Text-Based Signal ---
+    async function fetchGeminiSignal(pair, tf) {
+      const key = getGeminiKey();
+      if (!key) throw new Error('No Gemini API key found. Please save your key in Settings.');
+      const prompt = `Act as a professional technical analyst for binary options traders. IMPORTANT: You have no live price data. Your analysis must be based on general technical principles. DO NOT use any specific prices. Analyze ${pair} on the ${tf}-minute timeframe. Consider Market Structure, Key Levels, and Momentum. Respond with ONLY a JSON object with keys: "signal" (BUY/SELL/HOLD), "confidence" (0-100), "reasoning" (object with summary, market_structure, key_levels, momentum), and "strategy_focus" (string).`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${encodeURIComponent(key)}`;
+      
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+
+      if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
+      const data = await response.json();
+      if (!data.candidates?.[0]?.content?.parts?.[0]?.text) throw new Error('Invalid API response structure from Gemini.');
+      
+      const parsedData = parseJsonFromText(data.candidates[0].content.parts[0].text);
+      if (!parsedData) throw new Error('Could not parse the JSON response from the API.');
+      
+      return {
+        signal: (parsedData.signal || 'HOLD').toUpperCase(), confidence: Number(parsedData.confidence) || 10,
+        reasoning: parsedData.reasoning || { summary: 'N/A' }, strategy_focus: parsedData.strategy_focus || "N/A"
+      };
+    }
+
+    // --- Gemini API Call for Image-Based Analysis ---
+    async function analyzeUploadedChart(file) {
+      const key = getGeminiKey();
+      if (!key) throw new Error('No Gemini API key found. Please save your key in Settings.');
+      if (!file) throw new Error('No image file was selected.');
+
+      const base64Image = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result.split(',')[1]);
+          reader.onerror = error => reject(error);
+          reader.readAsDataURL(file);
+      });
+
+      const promptParts = [
+          { text: `You are an expert technical analyst. 1. First, check if the image is a financial chart. 2. If IT IS NOT, respond with ONLY the plain text: "This does not appear to be a financial chart." 3. If IT IS a chart, respond with ONLY a JSON object with keys: "signal" (BUY/SELL/HOLD), "confidence" (0-100), and "analysis" (an object with summary, asset_identity, market_structure, key_levels, and patterns).` },
+          { inlineData: { mimeType: file.type, data: base64Image } }
+      ];
+      
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${encodeURIComponent(key)}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // --- IMPROVEMENT: Force JSON response for reliability ---
+        body: JSON.stringify({
+          contents: [{ parts: promptParts }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+
+      if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
+      const data = await response.json();
+      if (!data.candidates?.[0]?.content?.parts?.[0]?.text) throw new Error('Invalid API response structure.');
+      return data.candidates[0].content.parts[0].text;
+    }
+
+    // --- UI Update Functions ---
+    function setSignalUI(side, confidence) {
+      const pill = DOMElements.signalPill, text = DOMElements.signalText;
+      pill.classList.remove('signal-buy', 'signal-sell', 'signal-neutral', 'popped');
+      if (side === 'BUY') { pill.classList.add('signal-buy'); text.textContent = 'CALL (BUY)'; }
+      else if (side === 'SELL') { pill.classList.add('signal-sell'); text.textContent = 'PUT (SELL)'; }
+      else { pill.classList.add('signal-neutral'); text.textContent = 'HOLD'; }
+      void pill.offsetWidth; pill.classList.add('popped');
+      
+      const circumference = 2 * Math.PI * 68, pct = Math.max(0, Math.min(100, confidence)) / 100, offset = Math.round(circumference * (1 - pct));
+      DOMElements.gaugeArc.style.transition = 'stroke-dashoffset 900ms cubic-bezier(.22,.9,.17,1)';
+      DOMElements.gaugeArc.style.strokeDashoffset = offset; DOMElements.strengthNum.textContent = String(Math.round(confidence));
+      DOMElements.gaugeArc.setAttribute('stroke', (side === 'BUY' || side === 'SELL') ? 'url(#gradColor)' : 'var(--neutral)');
+    }
+    const expiryMap = { 1: '30s - 2m', 5: '2m - 5m', 15: '5m - 15m', 60: '30m - 1h', 240: '2h - 4h' };
+    function expiryFor(tf) { return expiryMap[tf] || 'Scalping'; }
+
+    // --- Main Event Listeners ---
+    DOMElements.getSignalBtn.addEventListener('click', async () => {
+      const loader = document.querySelector('#analysisBox .loader');
+      DOMElements.getSignalBtn.disabled = true; DOMElements.analysisContent.style.display = 'none'; loader.style.display = 'block';
+      try {
+        const result = await fetchGeminiSignal(DOMElements.pairSelect.value, Number(DOMElements.tfSelect.value));
+        DOMElements.expiryText.textContent = expiryFor(Number(DOMElements.tfSelect.value));
+        DOMElements.analysisContent.textContent = `Signal: ${result.signal} (${result.confidence}% Confidence)\n\n[Strategy Focus]\n${result.strategy_focus}\n\n[Detailed Analysis]\nSummary: ${result.reasoning.summary}\n- Structure: ${result.reasoning.market_structure}\n- Levels: ${result.reasoning.key_levels}\n- Momentum: ${result.reasoning.momentum}`;
+        setSignalUI(result.signal, result.confidence);
+      } catch (e) {
+        console.error('Get Gemini Signal Error:', e);
+        DOMElements.analysisContent.textContent = `Error: ${e.message}`;
+        setSignalUI('HOLD', 10); DOMElements.expiryText.textContent = '—';
+      } finally {
+        DOMElements.getSignalBtn.disabled = false; loader.style.display = 'none'; DOMElements.analysisContent.style.display = 'block';
+      }
+    });
+
+    DOMElements.analyzeChartBtn.addEventListener('click', async () => {
+      const file = DOMElements.chartUpload.files[0];
+      if (!file) { DOMElements.chartAnalysisContent.textContent = 'Please select an image file to upload.'; return; }
+      const loader = document.querySelector('#chartAnalysisResult .loader');
+      DOMElements.analyzeChartBtn.disabled = true; DOMElements.chartAnalysisContent.style.display = 'none'; loader.style.display = 'block';
+      try {
+        const rawAnalysis = await analyzeUploadedChart(file);
+        const result = parseJsonFromText(rawAnalysis);
+        if (result && result.signal) {
+          DOMElements.chartAnalysisContent.textContent = `Signal: ${result.signal.toUpperCase()} (${result.confidence}% Confidence)\n\nSummary: ${result.analysis.summary}\n\n[Detailed Analysis]\n- Asset ID: ${result.analysis.asset_identity}\n- Structure: ${result.analysis.market_structure}\n- Levels: ${result.analysis.key_levels}\n- Patterns: ${result.analysis.patterns}`;
+        } else {
+          DOMElements.chartAnalysisContent.textContent = rawAnalysis || "Could not understand the API response.";
+        }
+      } catch (e) {
+        console.error('Chart Analysis Error:', e);
+        DOMElements.chartAnalysisContent.textContent = `Error: ${e.message}`;
+      } finally {
+        DOMElements.analyzeChartBtn.disabled = false; loader.style.display = 'none'; DOMElements.chartAnalysisContent.style.display = 'block';
+      }
+    });
+
+    // --- Initialize Gauge on Load ---
+    (function prepareGauge() {
+      const circumference = 2 * Math.PI * 68;
+      DOMElements.gaugeArc.style.strokeDasharray = String(circumference);
+      DOMElements.gaugeArc.style.strokeDashoffset = String(Math.round(circumference * 0.9));
+      DOMElements.gaugeArc.setAttribute('stroke', 'var(--neutral)');
+    })();
+  }
+})();
+</script>
+</body>
+</html>
